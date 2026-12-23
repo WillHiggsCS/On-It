@@ -8,6 +8,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import TrackMap from '@/components/TrackMap';
 import { supabase } from '@/lib/supabase';
+import { payments } from '@/lib/payments';
 import { getUid } from '@/lib/auth';
 import * as Haptics from 'expo-haptics';
 
@@ -183,10 +184,10 @@ export default function Jobs({ goHome, unread }: JobsProps) {
 
   async function handleCancel() {
     if (!activeJob) return;
-    const { error } = await supabase.from('jobs').update({ status: 'cancelled' }).eq('id', activeJob.id);
-    if (error) {
-      console.error('Error cancelling job:', error.message);
-      Alert.alert('Couldn’t cancel', 'Please try again.');
+    try {
+      await payments({ action: 'cancel', jobId: activeJob.id });
+    } catch (e) {
+      Alert.alert('Couldn’t cancel', (e as Error).message);
       return;
     }
     setActiveJob(null);

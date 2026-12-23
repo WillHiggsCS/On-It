@@ -12,7 +12,7 @@ import * as Location from 'expo-location';
 import Sheet from '@/components/Sheet';
 import { useStripe } from '@stripe/stripe-react-native';
 import { supabase } from '@/lib/supabase';
-import { getUid } from '@/lib/auth';
+import { payments } from '@/lib/payments';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -182,16 +182,15 @@ export default function CreateJob() {
     Haptics.selectionAsync();
 
     try {
-      const amountInCents = Math.round(total * 100);
-
-      const response = await fetch('https://acpwxtnxtxxskuqnrffc.supabase.co/functions/v1/create-payment-intent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: amountInCents }),
-      }).catch(() => null);
-
-      const data = response ? await response.json() : {};
-      const clientSecret = data.clientSecret || 'seti_1_secret_test_mock';
+      // The server calculates the fee and total from the price.
+      const { clientSecret, paymentIntentId } = await payments<{ clientSecret: string; paymentIntentId: string }>({
+        action: 'create',
+        price: amount,
+        category,
+        address,
+        when_text: when,
+        details,
+      });
 
       const { error: initError } = await initPaymentSheet({
         merchantDisplayName: 'OnIt',
@@ -213,28 +212,12 @@ export default function CreateJob() {
         }
         setLoading(false);
       } else {
-        const { error: dbError } = await supabase.from('jobs').insert([
-          {
-            user_id: getUid(),
-            category,
-            address,
-            when_text: when,
-            details: details.trim() || null,
-            amount: total, 
-            price: amount, 
-            service_fee: fee,
-            status: 'active',
-          },
-        ]);
-
-        if (dbError) {
-          console.error('Error saving job to database:', dbError.message);
-          Alert.alert(
-            'Payment went through, but your job wasn’t saved',
-            'Please contact support so we can fix it. ' + dbError.message
-          );
-          setLoading(false);
-          return;
+        try {
+          await payments({ action: 'confirm', paymentIntentId });
+        } catch (e) {
+          // Payment succeeded; the Stripe webhook will still create the job.
+          console.warn('Confirm failed:', e);
+          Alert.alert('Payment received', 'Your job should appear in a moment. If it doesn’t, contact support.');
         }
 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -244,7 +227,7 @@ export default function CreateJob() {
     } catch (err) {
       console.error(err);
       setLoading(false);
-      Alert.alert('Error', 'Something went wrong processing your payment.');
+      Alert.alert('Couldn’t post your job', (err as Error).message);
     }
   };
 
